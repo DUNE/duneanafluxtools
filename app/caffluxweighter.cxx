@@ -11,6 +11,7 @@
 #include "Compression.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -19,21 +20,64 @@
 
 int main(int argc, char const *argv[]) {
 
-  if (argc != 3) {
-    bool ask_help = (argc > 1) &&
-                    ((std::string(argv[1]) == "-h") ||
-                     (std::string(argv[1]) == "--help") ||
-                     (std::string(argv[1]) == "-?"));
+  auto usage = [&]() {
+    std::cout
+        << "RUNLIKE: " << argv[0]
+        << " [--nd|--fd] [--fhc|--rhc] input_caf.root output_caf.root\n"
+           "  --nd / --fd   : force near/far detector tables. Default: "
+           "infer from mc.nu.baseline (< 1000 m => ND).\n"
+           "  --fhc / --rhc : force neutrino/antineutrino-mode tables. "
+           "Default: infer from beam.hornI (> 0 => FHC).\n"
+           "  Use the overrides when baseline/hornI are not filled in the "
+           "input CAF (e.g. baseline = NaN, hornI = 0), otherwise events "
+           "silently get FD and/or RHC weights."
+        << std::endl;
+  };
 
-    std::cout << "RUNLIKE: " << argv[0]
-              << " input_caf.root output_caf.root"
-              << std::endl;
-    return !ask_help;
+  int force_nd = -1;     // -1: infer, 0: FD, 1: ND
+  int force_numode = -1; // -1: infer, 0: RHC, 1: FHC
+  std::vector<std::string> positional;
+  for (int ai = 1; ai < argc; ++ai) {
+    std::string arg(argv[ai]);
+    if (arg == "--nd") {
+      force_nd = 1;
+    } else if (arg == "--fd") {
+      force_nd = 0;
+    } else if (arg == "--fhc") {
+      force_numode = 1;
+    } else if (arg == "--rhc") {
+      force_numode = 0;
+    } else if ((arg == "-h") || (arg == "--help") || (arg == "-?")) {
+      usage();
+      return 0;
+    } else if (!arg.empty() && arg[0] == '-') {
+      std::cout << "[ERROR]: Unknown option " << arg << std::endl;
+      usage();
+      return 1;
+    } else {
+      positional.push_back(arg);
+    }
   }
 
-  TFile *fin = TFile::Open(argv[1], "READ");
+  if (positional.size() != 2) {
+    usage();
+    return 1;
+  }
+  std::string const input_name = positional[0];
+  std::string const output_name = positional[1];
+
+  std::cout << "Detector tables: "
+            << (force_nd == -1 ? "inferred from mc.nu.baseline"
+                               : (force_nd ? "forced ND" : "forced FD"))
+            << "; beam mode: "
+            << (force_numode == -1 ? "inferred from beam.hornI"
+                                   : (force_numode ? "forced FHC"
+                                                   : "forced RHC"))
+            << std::endl;
+
+  TFile *fin = TFile::Open(input_name.c_str(), "READ");
   if (!fin || fin->IsZombie()) {
-    std::cout << "[ERROR]: Failed to open " << argv[1]
+    std::cout << "[ERROR]: Failed to open " << input_name
               << " for reading." << std::endl;
     return 1;
   }
@@ -46,7 +90,7 @@ int main(int argc, char const *argv[]) {
   }
   if (!caf) {
     std::cout << "[ERROR]: Failed to read cafTree or cafmaker/cafTree from "
-              << argv[1] << "." << std::endl;
+              << input_name << "." << std::endl;
     return 1;
   }
 
@@ -57,9 +101,9 @@ int main(int argc, char const *argv[]) {
 
   // **** create hierarchical CAF ****
 
-  TFile *fout = TFile::Open(argv[2], "RECREATE");
+  TFile *fout = TFile::Open(output_name.c_str(), "RECREATE");
   if (!fout || fout->IsZombie()) {
-    std::cout << "[ERROR]: Failed to create " << argv[2] << std::endl;
+    std::cout << "[ERROR]: Failed to create " << output_name << std::endl;
     return 1;
   }
   TDirectory *cafoutdir = fout;
@@ -73,7 +117,7 @@ int main(int argc, char const *argv[]) {
 
   // **** create flat CAF ****
 
-  std::string flatFilename = argv[2];
+  std::string flatFilename = output_name;
   auto rootPos = flatFilename.rfind(".root");
 
   if (rootPos != std::string::npos &&
@@ -181,17 +225,32 @@ int main(int argc, char const *argv[]) {
 
   // **** process CAF entries ****
 
+  // bookkeeping for the end-of-job summary
+  Long64_t n_hornI_nonpos = 0, n_nu = 0, n_baseline_nan = 0, n_nd = 0;
+
   for (Long64_t i = 0; i < ents; ++i) {
     caf->GetEntry(i);
 
-    bool is_neutrino_mode = (SR->beam.hornI > 0);
+    if (!(SR->beam.hornI > 0)) {
+      n_hornI_nonpos++;
+    }
+    bool is_neutrino_mode =
+        (force_numode == -1) ? (SR->beam.hornI > 0) : bool(force_numode);
 
 #ifdef DAFT_VERBOSE
     std::cout << "CAF SR: #" << i << std::endl;
 #endif
     int nui = 0;
     for (auto &nu : SR->mc.nu) {
-      auto ratios = ana::GetFluxWeights(nu, is_neutrino_mode);
+      n_nu++;
+      if (std::isnan(nu.baseline)) {
+        n_baseline_nan++;
+      }
+      bool isND = (force_nd == -1) ? (nu.baseline < 1000) : bool(force_nd);
+      if (isND) {
+        n_nd++;
+      }
+      auto ratios = ana::GetFluxWeights(nu, is_neutrino_mode, isND);
 
 #ifdef DAFT_VERBOSE
       std::cout << "  Neutrino # " << nui++ << ", PDG: " << nu.pdgorig
@@ -232,6 +291,23 @@ int main(int argc, char const *argv[]) {
     flatCAFTree->Fill();
   }
 
+  std::cout << "Summary: " << ents << " spills, " << n_nu
+            << " true interactions; " << n_nd << " weighted with ND tables, "
+            << (n_nu - n_nd) << " with FD tables." << std::endl;
+  if ((force_numode == -1) && n_hornI_nonpos) {
+    std::cout << "[WARN]: " << n_hornI_nonpos << "/" << ents
+              << " spills have beam.hornI <= 0 and were weighted with RHC "
+                 "(antineutrino-mode) tables. If this is an FHC sample, rerun "
+                 "with --fhc."
+              << std::endl;
+  }
+  if ((force_nd == -1) && n_baseline_nan) {
+    std::cout << "[WARN]: " << n_baseline_nan << "/" << n_nu
+              << " interactions have baseline = NaN and were weighted with FD "
+                 "tables. If this is an ND sample, rerun with --nd."
+              << std::endl;
+  }
+
   // **** copy auxilary trees
 
   auto copyAuxiliaryTrees = [&](TFile *output) {
@@ -268,6 +344,6 @@ int main(int argc, char const *argv[]) {
 
   fin->Close();
 
-  std::cout << "Created standard CAF: " << argv[2] << std::endl;
+  std::cout << "Created standard CAF: " << output_name << std::endl;
   std::cout << "Created flat CAF:     " << flatFilename << std::endl;
 }
