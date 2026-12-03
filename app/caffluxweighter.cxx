@@ -284,7 +284,7 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn,
   const auto start{std::chrono::steady_clock::now()};
 
   size_t nents = rec_rdr->GetNEntries();
-  std::cout << "Processed " << 0 << "/" << nents << " entries." << std::flush;
+  std::cout << "Processed " << 0 << "/" << nents << " records." << std::flush;
   for (auto const &i : *rec_rdr) {
     rec_rdr->LoadEntry(i);
 
@@ -295,7 +295,7 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn,
                                    std::chrono::steady_clock::now() - start}
                                     .count());
 
-      std::cout << "\rProcessed " << i << "/" << nents << " entries. ("
+      std::cout << "\rProcessed " << i << "/" << nents << " records. ("
                 << std::setprecision(3) << ev_s << " rec/s, ~"
                 << std::setprecision(3) << ((nents - i) / (ev_s * 60.0))
                 << " min left)" << std::flush;
@@ -342,7 +342,7 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn,
     }
     rec_wrtr->Fill();
   }
-  std::cout << "\rProcessed " << nents << "/" << nents << " entries."
+  std::cout << "\rProcessed " << nents << "/" << nents << " records."
             << std::endl;
 
   return 0;
