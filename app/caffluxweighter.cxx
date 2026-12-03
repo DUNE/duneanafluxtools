@@ -217,6 +217,7 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn,
   auto gl_in = gl_model_in->MakeField<caf::SRGlobal>("global");
   auto gl_rdr = ROOT::RNTupleReader::Open(
       std::move(gl_model_in), *fin->Get<ROOT::RNTuple>("globalRNTuple"));
+  gl_rdr->LoadEntry(0);
 
   auto gl_model_out = ROOT::RNTupleModel::Create();
   auto gl_out = gl_model_out->MakeField<caf::SRGlobal>("global");
@@ -225,9 +226,11 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn,
 
   auto &fw = FluxWeighter::Get();
 
+  *gl_out = *gl_in;
+
   auto get_param_index = [&](std::string const &pname) -> int {
-    for (size_t i = 0; i < gl_in->wgts.flux_params.size(); ++i) {
-      if (gl_in->wgts.flux_params[i].name == pname) {
+    for (size_t i = 0; i < gl_out->wgts.flux_params.size(); ++i) {
+      if (gl_out->wgts.flux_params[i].name == pname) {
         return i;
       }
     }
@@ -245,8 +248,14 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn,
       ph.name = nm;
       ph.id = 3000 + fpi;
       focussing_param_indexes.push_back(gl_out->wgts.flux_params.size());
+      std::cout << "didn't find existing parameter named: " << nm
+                << ", adding new entry at " << gl_out->wgts.flux_params.size()
+                << std::endl;
       gl_out->wgts.flux_params.push_back(ph);
     } else {
+      std::cout << "found existing flux parameter entry: " << nm
+                << " at index: " << pidx
+                << ". Overwriting with updated weights." << std::endl;
       focussing_param_indexes.push_back(pidx);
     }
     max_idx = std::max(max_idx, focussing_param_indexes.back());
@@ -262,8 +271,14 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn,
       ph.name = nm;
       ph.id = 3500 + hppi;
       hadprod_param_indexes.push_back(gl_out->wgts.flux_params.size());
+      std::cout << "didn't find existing parameter named: " << nm
+                << ", adding new entry at " << gl_out->wgts.flux_params.size()
+                << std::endl;
       gl_out->wgts.flux_params.push_back(ph);
     } else {
+      std::cout << "found existing flux parameter entry: " << nm
+                << " at index: " << pidx
+                << ". Overwriting with updated weights." << std::endl;
       hadprod_param_indexes.push_back(pidx);
     }
     max_idx = std::max(max_idx, hadprod_param_indexes.back());
