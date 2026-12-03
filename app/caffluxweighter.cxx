@@ -20,7 +20,7 @@
 // #define DAFT_VERBOSE
 
 int ProcessInputTTree(std::string const &infn, std::string const &outfn,
-                      bool write_rntuple) {
+                      bool write_rntuple, bool isND, bool isnumode) {
 
   TFile *fin = TFile::Open(infn.c_str(), "READ");
   if (!fin) {
@@ -130,14 +130,16 @@ int ProcessInputTTree(std::string const &infn, std::string const &outfn,
   for (Long64_t i = 0; i < ents; ++i) {
     caf->GetEntry(i);
 
-    bool is_neutrino_mode = (SR->beam.hornI > 0);
-
 #ifdef DAFT_VERBOSE
     std::cout << "CAF SR: #" << i << std::endl;
 #endif
     int nui = 0;
     for (auto &nu : SR->mc.nu) {
-      auto ratios = ana::GetFluxWeights(nu, is_neutrino_mode);
+      nu.baseline = 574;
+      if (!isND) {
+        nu.baseline = 1300E3;
+      }
+      auto ratios = ana::GetFluxWeights(nu, isnumode);
 
 #ifdef DAFT_VERBOSE
       std::cout << "  Neutrino # " << nui++ << ", PDG: " << nu.pdgorig
@@ -201,7 +203,8 @@ int ProcessInputTTree(std::string const &infn, std::string const &outfn,
   return 0;
 }
 
-int ProcessInputRNTuple(std::string const &infn, std::string const &outfn) {
+int ProcessInputRNTuple(std::string const &infn, std::string const &outfn,
+                        bool isND, bool isnumode) {
   TFile *fin = TFile::Open(infn.c_str(), "READ");
   if (!fin) {
     std::cout << "[ERROR]: Failed to open " << infn << " for reading."
@@ -287,22 +290,24 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn) {
 
     *rec_out = *rec_in;
 
-    bool is_neutrino_mode = !(rec_out->beam.hornI < 0);
-
-    if (i && !(i % 1000)) {
+    if (i && !(i % (isND ? 50 : 1000))) {
       double ev_s = float(i) / (std::chrono::duration<double>{
                                    std::chrono::steady_clock::now() - start}
                                     .count());
 
       std::cout << "\rProcessed " << i << "/" << nents << " entries. ("
-                << std::setprecision(3) << ev_s << " ev/s, ~"
-                << std::setprecision(3) << ((nents - i) / (ev_s*60.0))
+                << std::setprecision(3) << ev_s << " rec/s, ~"
+                << std::setprecision(3) << ((nents - i) / (ev_s * 60.0))
                 << " min left)" << std::flush;
     }
 
     int nui = 0;
     for (auto &nu : rec_out->mc.nu) {
-      auto ratios = ana::GetFluxWeights(nu, is_neutrino_mode);
+      nu.baseline = 574;
+      if (!isND) {
+        nu.baseline = 1300E3;
+      }
+      auto ratios = ana::GetFluxWeights(nu, isnumode);
 
 #ifdef DAFT_VERBOSE
       std::cout << "  Neutrino # " << nui++ << ", PDG: " << nu.pdgorig
@@ -359,6 +364,8 @@ int main(int argc, char const *argv[]) {
 
   bool write_rntuple = false;
   bool read_rntuple = false;
+  bool isND = true;
+  bool isnumode = true;
   while (argv[input_index][0] == '-') {
     if (std::string(argv[input_index]) == "--rntuple-write") {
       write_rntuple = true;
@@ -366,14 +373,21 @@ int main(int argc, char const *argv[]) {
     if (std::string(argv[input_index]) == "--rntuple-read") {
       read_rntuple = true;
     }
+    if (std::string(argv[input_index]) == "--fd") {
+      isND = false;
+    }
+    if (std::string(argv[input_index]) == "--nubarmode") {
+      isnumode = false;
+    }
     input_index++;
   }
 
   if (read_rntuple) {
-    return ProcessInputRNTuple(argv[input_index], argv[input_index + 1]);
+    return ProcessInputRNTuple(argv[input_index], argv[input_index + 1], isND,
+                               isnumode);
 
   } else {
     return ProcessInputTTree(argv[input_index], argv[input_index + 1],
-                             write_rntuple);
+                             write_rntuple, isND, isnumode);
   }
 }

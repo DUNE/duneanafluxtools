@@ -14,6 +14,7 @@ GetFluxWeights(caf::SRTrueInteraction const &nu, bool is_neutrino_mode) {
   auto &fw = FluxWeighter::Get();
 
   bool isND = (nu.baseline < 1000); // m
+
   auto nc = fw.GetNuConfig(nu.pdgorig, isND, is_neutrino_mode);
 
   constexpr static auto cm2m = 1E-2;
