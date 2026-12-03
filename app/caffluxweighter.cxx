@@ -12,6 +12,8 @@
 #include "ROOT/RNTupleReader.hxx"
 #include "ROOT/RNTupleWriter.hxx"
 
+#include <chrono>
+#include <iomanip>
 #include <memory>
 #include <variant>
 
@@ -276,6 +278,10 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn) {
   auto rec_wrtr = ROOT::RNTupleWriter::Append(std::move(rec_model_out),
                                               "cafRNTuple", *fout);
 
+  const auto start{std::chrono::steady_clock::now()};
+
+  size_t nents = rec_rdr->GetNEntries();
+  std::cout << "Processed " << 0 << "/" << nents << " entries." << std::flush;
   for (auto const &i : *rec_rdr) {
     rec_rdr->LoadEntry(i);
 
@@ -283,9 +289,17 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn) {
 
     bool is_neutrino_mode = !(rec_out->beam.hornI < 0);
 
-#ifdef DAFT_VERBOSE
-    std::cout << "CAF SR: #" << i << std::endl;
-#endif
+    if (i && !(i % 5000)) {
+      double ev_s = float(i) / (std::chrono::duration<double>{
+                                   std::chrono::steady_clock::now() - start}
+                                    .count());
+
+      std::cout << "\rProcessed " << i << "/" << nents << " entries. ("
+                << std::setprecision(3) << ev_s << " ev/s, ~"
+                << std::setprecision(3) << ((nents - i) / 60.0 * ev_s)
+                << " min left)" << std::flush;
+    }
+
     int nui = 0;
     for (auto &nu : rec_out->mc.nu) {
       auto ratios = ana::GetFluxWeights(nu, is_neutrino_mode);
@@ -323,6 +337,9 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn) {
     }
     rec_wrtr->Fill();
   }
+  std::cout << "\rProcessed " << nents << "/" << nents << " entries."
+            << std::endl;
+
   return 0;
 }
 
