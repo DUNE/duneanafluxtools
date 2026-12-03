@@ -289,14 +289,14 @@ int ProcessInputRNTuple(std::string const &infn, std::string const &outfn) {
 
     bool is_neutrino_mode = !(rec_out->beam.hornI < 0);
 
-    if (i && !(i % 5000)) {
+    if (i && !(i % 1000)) {
       double ev_s = float(i) / (std::chrono::duration<double>{
                                    std::chrono::steady_clock::now() - start}
                                     .count());
 
       std::cout << "\rProcessed " << i << "/" << nents << " entries. ("
                 << std::setprecision(3) << ev_s << " ev/s, ~"
-                << std::setprecision(3) << ((nents - i) / 60.0 * ev_s)
+                << std::setprecision(3) << ((nents - i) / (ev_s*60.0))
                 << " min left)" << std::flush;
     }
 
