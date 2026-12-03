@@ -7,7 +7,9 @@
 #include "TFile.h"
 #include "TTree.h"
 
+#include "ROOT/RNTuple.hxx"
 #include "ROOT/RNTupleModel.hxx"
+#include "ROOT/RNTupleReader.hxx"
 #include "ROOT/RNTupleWriter.hxx"
 
 #include <memory>
@@ -15,31 +17,13 @@
 
 // #define DAFT_VERBOSE
 
-int main(int argc, char const *argv[]) {
+int ProcessInputTTree(std::string const &infn, std::string const &outfn,
+                      bool write_rntuple) {
 
-  if (argc < 3) {
-    bool ask_help = (argc > 1) && ((argv[1] == "-h") || (argv[1] == "--help") ||
-                                   (argv[1] == "-?"));
-    std::cout << "RUNLIKE: " << argv[0]
-              << "[--rntuple] input_caf.root output_caf.root"
-              << std::endl;
-    return !ask_help;
-  }
-
-  int input_index = 1;
-
-  bool write_rntuple = false;
-  while (argv[input_index][0] == '-') {
-    if (std::string(argv[input_index]) == "--rntuple") {
-      write_rntuple = true;
-    }
-    input_index++;
-  }
-
-  TFile *fin = TFile::Open(argv[input_index], "READ");
+  TFile *fin = TFile::Open(infn.c_str(), "READ");
   if (!fin) {
-    std::cout << "[ERROR]: Failed to open " << argv[input_index]
-              << " for reading." << std::endl;
+    std::cout << "[ERROR]: Failed to open " << infn << " for reading."
+              << std::endl;
     return 1;
   }
 
@@ -51,7 +35,7 @@ int main(int argc, char const *argv[]) {
   }
   if (!caf) {
     std::cout << "[ERROR]: Failed to read cafTree or cafmaker/cafTree from "
-              << argv[input_index] << "." << std::endl;
+              << infn << "." << std::endl;
 
     return 1;
   }
@@ -61,7 +45,7 @@ int main(int argc, char const *argv[]) {
   Long64_t ents = caf->GetEntries();
   std::cout << "Input cafTree has " << ents << " entries." << std::endl;
 
-  TFile *fout = TFile::Open(argv[input_index + 1], "RECREATE");
+  TFile *fout = TFile::Open(outfn.c_str(), "RECREATE");
   TDirectory *dout = fout;
   if (cafmakerdir) {
     dout = fout->mkdir("cafmaker");
@@ -212,4 +196,167 @@ int main(int argc, char const *argv[]) {
     fout->Write();
     fout->Close();
   } // else we trust rntuple to do this for us
+  return 0;
+}
+
+int ProcessInputRNTuple(std::string const &infn, std::string const &outfn) {
+  TFile *fin = TFile::Open(infn.c_str(), "READ");
+  if (!fin) {
+    std::cout << "[ERROR]: Failed to open " << infn << " for reading."
+              << std::endl;
+    return 1;
+  }
+  TFile *fout = TFile::Open(outfn.c_str(), "RECREATE");
+
+  auto gl_model_in = ROOT::RNTupleModel::Create();
+  auto gl_in = gl_model_in->MakeField<caf::SRGlobal>("global");
+  auto gl_rdr = ROOT::RNTupleReader::Open(
+      std::move(gl_model_in), *fin->Get<ROOT::RNTuple>("globalRNTuple"));
+
+  auto gl_model_out = ROOT::RNTupleModel::Create();
+  auto gl_out = gl_model_out->MakeField<caf::SRGlobal>("global");
+  auto gl_wrtr = ROOT::RNTupleWriter::Append(std::move(gl_model_out),
+                                             "globalRNTuple", *fout);
+
+  auto &fw = FluxWeighter::Get();
+
+  auto get_param_index = [&](std::string const &pname) -> int {
+    for (size_t i = 0; i < gl_in->wgts.flux_params.size(); ++i) {
+      if (gl_in->wgts.flux_params[i].name == pname) {
+        return i;
+      }
+    }
+    return -1;
+  };
+
+  std::vector<int> focussing_param_indexes, hadprod_param_indexes;
+  int max_idx = 0;
+  for (size_t fpi = 0; fpi < fw.GetNFocussingParams(); fpi++) {
+    auto nm = fw.GetFocussingParamName(fpi);
+    auto pidx = get_param_index(nm);
+    if (pidx == -1) {
+      caf::SRSystParamHeader ph;
+      ph.vals = std::vector<float>{0, 1};
+      ph.name = nm;
+      ph.id = 3000 + fpi;
+      focussing_param_indexes.push_back(gl_out->wgts.flux_params.size());
+      gl_out->wgts.flux_params.push_back(ph);
+    } else {
+      focussing_param_indexes.push_back(pidx);
+    }
+    max_idx = std::max(max_idx, focussing_param_indexes.back());
+  }
+
+  for (size_t hppi = 0; hppi < fw.GetNHadProdPCAComponents(); hppi++) {
+    auto nm =
+        std::string("FluxHadronProductionPCAComponent_") + std::to_string(hppi);
+    auto pidx = get_param_index(nm);
+    if (pidx == -1) {
+      caf::SRSystParamHeader ph;
+      ph.vals = std::vector<float>{0, 1};
+      ph.name = nm;
+      ph.id = 3500 + hppi;
+      hadprod_param_indexes.push_back(gl_out->wgts.flux_params.size());
+      gl_out->wgts.flux_params.push_back(ph);
+    } else {
+      hadprod_param_indexes.push_back(pidx);
+    }
+    max_idx = std::max(max_idx, hadprod_param_indexes.back());
+  }
+
+  gl_wrtr->Fill();
+
+  auto rec_model_in = ROOT::RNTupleModel::Create();
+  auto rec_in = rec_model_in->MakeField<caf::StandardRecord>("rec");
+  auto rec_rdr = ROOT::RNTupleReader::Open(
+      std::move(rec_model_in), *fin->Get<ROOT::RNTuple>("cafRNTuple"));
+
+  auto rec_model_out = ROOT::RNTupleModel::Create();
+  auto rec_out = rec_model_out->MakeField<caf::StandardRecord>("rec");
+  auto rec_wrtr = ROOT::RNTupleWriter::Append(std::move(rec_model_out),
+                                              "cafRNTuple", *fout);
+
+  for (auto const &i : *rec_rdr) {
+    rec_rdr->LoadEntry(i);
+
+    *rec_out = *rec_in;
+
+    bool is_neutrino_mode = !(rec_out->beam.hornI < 0);
+
+#ifdef DAFT_VERBOSE
+    std::cout << "CAF SR: #" << i << std::endl;
+#endif
+    int nui = 0;
+    for (auto &nu : rec_out->mc.nu) {
+      auto ratios = ana::GetFluxWeights(nu, is_neutrino_mode);
+
+#ifdef DAFT_VERBOSE
+      std::cout << "  Neutrino # " << nui++ << ", PDG: " << nu.pdgorig
+                << std::endl;
+      std::cout << "  Focussing ratios: [ ";
+      for (auto r : ratios.first) {
+        std::cout << r << ", ";
+      }
+#endif
+
+#ifdef DAFT_VERBOSE
+      std::cout << " ]\n  HadronProduction ratios: [ ";
+      for (auto r : ratios.second) {
+        std::cout << r << ", ";
+      }
+      std::cout << " ]" << std::endl;
+#endif
+
+      if (nu.flux_systs.size() <= max_idx) {
+        nu.flux_systs.resize(max_idx + 1);
+      }
+
+      for (size_t fpi = 0; fpi < fw.GetNFocussingParams(); fpi++) {
+        nu.flux_systs[focussing_param_indexes[fpi]].weights =
+            std::vector<float>{1, ratios.first[fpi]};
+      }
+
+      for (size_t hppi = 0; hppi < fw.GetNHadProdPCAComponents(); hppi++) {
+        nu.flux_systs[hadprod_param_indexes[hppi]].weights =
+            std::vector<float>{1, ratios.second[hppi]};
+      }
+    }
+    rec_wrtr->Fill();
+  }
+  return 0;
+}
+
+int main(int argc, char const *argv[]) {
+
+  if (argc < 3) {
+    bool ask_help = (argc > 1) && ((argv[1] == "-h") || (argv[1] == "--help") ||
+                                   (argv[1] == "-?"));
+    std::cout
+        << "RUNLIKE: " << argv[0]
+        << "[--rntuple-read --rntuple-write] input_caf.root output_caf.root"
+        << std::endl;
+    return !ask_help;
+  }
+
+  int input_index = 1;
+
+  bool write_rntuple = false;
+  bool read_rntuple = false;
+  while (argv[input_index][0] == '-') {
+    if (std::string(argv[input_index]) == "--rntuple-write") {
+      write_rntuple = true;
+    }
+    if (std::string(argv[input_index]) == "--rntuple-read") {
+      read_rntuple = true;
+    }
+    input_index++;
+  }
+
+  if (read_rntuple) {
+    return ProcessInputRNTuple(argv[input_index], argv[input_index + 1]);
+
+  } else {
+    return ProcessInputTTree(argv[input_index], argv[input_index + 1],
+                             write_rntuple);
+  }
 }
