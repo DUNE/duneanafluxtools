@@ -26,7 +26,7 @@ FluxWeighter const &FluxWeighter::Get() {
     globalFluxHelper->Initialize(
         std::string(std::getenv("duneanafluxtools_ROOT")) +
         "/share/duneanafluxtools/inputs/"
-        "flux_variations_FD_and_PRISM_2023.root");
+        "flux_variations_FD_and_PRISM_2023_SAND.root");
   }
   return *globalFluxHelper;
 }
